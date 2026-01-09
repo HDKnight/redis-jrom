@@ -2,11 +2,17 @@
 
 # Redis-JROM
 
-Redis JSON-based Redis Object Mapping Library (JROM) - 一个基于Redis的JSON对象映射库。
+Redis JSON ORM(JROM) - 一个基于RedisJson和Redisearch的JSON对象ORM映射库,借鉴了MybatisPlus的lambda风格。
 
 ## 简介
 
 Redis-JROM 是一个轻量级的 Java 库，它在 Redis 的基础上提供 JSON 对象映射能力，使得开发者可以像操作普通 Java 对象一样操作 Redis 中的数据。
+
+```
+使用docker安装最新的redis8版本
+docker pull redis:latest
+docker run -d --name redis8 -p 6389:6379 redis:latest
+```
 
 主要特性：
 - **注解驱动**：通过注解定义实体和字段映射
