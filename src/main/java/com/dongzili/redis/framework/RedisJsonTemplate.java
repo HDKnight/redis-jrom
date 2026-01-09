@@ -17,6 +17,7 @@ import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 public class RedisJsonTemplate {
     
@@ -595,7 +596,8 @@ public class RedisJsonTemplate {
 
             client.ftCreate(meta.getIndex(), params,
                     schemaFields.toArray(new SchemaField[0]));
-            log.info("创建索引成功: {}, 可搜索字段数: {}", meta.getIndex(), searchableCount);
+            List<String> fields = schemaFields.stream().map(SchemaField::getName).collect(Collectors.toList());
+            log.info("创建索引成功: {}, 可搜索字段数: {}, {}", meta.getIndex(), searchableCount, fields);
         } else {
             log.warn("没有可搜索的字段，跳过索引创建");
         }

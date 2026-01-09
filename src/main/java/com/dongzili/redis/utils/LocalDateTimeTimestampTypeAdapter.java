@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 
 /**
  * 自定义GSON适配器：处理long型毫秒时间戳 ↔ LocalDateTime的转换
@@ -26,6 +27,14 @@ public class LocalDateTimeTimestampTypeAdapter extends TypeAdapter<LocalDateTime
             long timestamp = reader.nextLong(); // 读取毫秒时间戳
             // 毫秒时间戳→Instant→LocalDateTime（指定时区）
             return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), DEFAULT_ZONE_ID);
+        }else if (reader.peek() == JsonToken.STRING) {
+            String datetimeStr = reader.nextString();
+            try{
+                return LocalDateTime.parse(datetimeStr, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            }catch (Exception ignore){
+                return null;
+            }
+
         }
         // 若JSON中是null，返回null
         if (reader.peek() == JsonToken.NULL) {
@@ -44,7 +53,8 @@ public class LocalDateTimeTimestampTypeAdapter extends TypeAdapter<LocalDateTime
             return;
         }
         // LocalDateTime→Instant→毫秒时间戳（指定时区）
-        long timestamp = localDateTime.atZone(DEFAULT_ZONE_ID).toInstant().toEpochMilli();
-        writer.value(timestamp); // 写入数字时间戳
+//        long timestamp = localDateTime.atZone(DEFAULT_ZONE_ID).toInstant().toEpochMilli();
+        String datetimeStr = localDateTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        writer.value(datetimeStr);
     }
 }
