@@ -23,28 +23,29 @@ public class IndexStructureCache {
     
     private static final Logger log = LoggerFactory.getLogger(IndexStructureCache.class);
     private static final String CACHE_DIR = ".redis-jorm-index-cache";
-    private final Gson gson = new GsonBuilder()
+    private static final Gson gson = new GsonBuilder()
         .registerTypeAdapter(LocalDateTime.class, new LocalDateTimeTimestampTypeAdapter()) // 关键：注册适配器
         .setPrettyPrinting() // 格式化JSON（可选）
         .create();
-    private final Map<String, CachedIndexMeta> cachedMetas = new ConcurrentHashMap<>();
-    private final String cachePath;
+    private final static Map<String, CachedIndexMeta> cachedMetas = new ConcurrentHashMap<>();
+    private final static String cachePath = "." + File.separator + CACHE_DIR;
     
     public IndexStructureCache() {
         // 默认使用用户目录下的缓存文件夹
-//        this.cachePath = System.getProperty("user.home") + File.separator + CACHE_DIR;
-        this.cachePath = "." + File.separator + CACHE_DIR;
+        init();
+    }
+
+    public static void init(){
         initCacheDir();
         loadCache();
     }
+//    public IndexStructureCache(String customCachePath) {
+//        this.cachePath = customCachePath;
+//        initCacheDir();
+//        loadCache();
+//    }
     
-    public IndexStructureCache(String customCachePath) {
-        this.cachePath = customCachePath;
-        initCacheDir();
-        loadCache();
-    }
-    
-    private void initCacheDir() {
+    private static void initCacheDir() {
         try {
             Path path = Paths.get(cachePath);
             if (!Files.exists(path)) {
@@ -56,7 +57,7 @@ public class IndexStructureCache {
         }
     }
     
-    private void loadCache() {
+    private static void loadCache() {
         try {
             File cacheDir = new File(cachePath);
             if (!cacheDir.exists() || !cacheDir.isDirectory()) {
@@ -88,7 +89,7 @@ public class IndexStructureCache {
     /**
      * 检查实体类结构是否变化，需要重建索引
      */
-    public boolean isStructureChanged(EntityMeta entityMeta) {
+    public static boolean isStructureChanged(EntityMeta entityMeta) {
         String className = entityMeta.getEntityClass().getName();
         CachedIndexMeta cachedMeta = cachedMetas.get(className);
         
@@ -120,13 +121,13 @@ public class IndexStructureCache {
     /**
      * 缓存当前实体类的结构
      */
-    public void cacheStructure(EntityMeta entityMeta) {
+    public static void  cacheStructure(EntityMeta entityMeta) {
         String className = entityMeta.getEntityClass().getName();
         CachedIndexMeta cachedMeta = new CachedIndexMeta();
         cachedMeta.setClassName(className);
         cachedMeta.setHash(calculateEntityHash(entityMeta));
-        cachedMeta.setPrefix(entityMeta.getPrefix());
-        cachedMeta.setIndex(entityMeta.getIndex());
+        cachedMeta.setPrefix(entityMeta.getName());
+        cachedMeta.setIndex(entityMeta.getKeyName());
         cachedMeta.setFields(new ArrayList<>());
         cachedMeta.setCacheTime(LocalDateTime.now());
 
@@ -158,7 +159,7 @@ public class IndexStructureCache {
     /**
      * 清除指定实体类的缓存
      */
-    public void clearCache(Class<?> entityClass) {
+    public static void clearCache(Class<?> entityClass) {
         String className = entityClass.getName();
         cachedMetas.remove(className);
         
@@ -173,7 +174,7 @@ public class IndexStructureCache {
     /**
      * 清除所有缓存
      */
-    public void clearAllCache() {
+    public static void clearAllCache() {
         cachedMetas.clear();
         File cacheDir = new File(cachePath);
         if (cacheDir.exists() && cacheDir.isDirectory()) {
@@ -190,12 +191,12 @@ public class IndexStructureCache {
     /**
      * 计算实体类结构的哈希值
      */
-    private String calculateEntityHash(EntityMeta entityMeta) {
+    private static String calculateEntityHash(EntityMeta entityMeta) {
         try {
             // 构建结构化数据用于哈希计算
             StringBuilder hashBuilder = new StringBuilder();
-            hashBuilder.append(entityMeta.getPrefix()).append("|");
-            hashBuilder.append(entityMeta.getIndex()).append("|");
+            hashBuilder.append(entityMeta.getName()).append("|");
+            hashBuilder.append(entityMeta.getKeyName()).append("|");
             
             // 按字段名排序，确保顺序一致
             List<FieldMeta> sortedFields = new ArrayList<>(entityMeta.getFields());
@@ -219,7 +220,7 @@ public class IndexStructureCache {
     /**
      * 检查字段级别的变化
      */
-    private boolean isFieldsChanged(CachedIndexMeta cachedMeta, EntityMeta entityMeta) {
+    private static boolean isFieldsChanged(CachedIndexMeta cachedMeta, EntityMeta entityMeta) {
         if (cachedMeta.getFields().size() != entityMeta.getFields().size()) {
             return true; // 字段数量变化
         }

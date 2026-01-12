@@ -25,4 +25,13 @@ public class StrUtils {
     public static boolean isNotNull(String str) {
         return !isNull(str);
     }
+
+    public static String getFirstNotBlank(String... strArr) {
+        for (String str : strArr) {
+            if (isNotBlank(str)) {
+                return str;
+            }
+        }
+        return "";
+    }
 }

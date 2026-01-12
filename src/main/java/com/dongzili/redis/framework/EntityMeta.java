@@ -8,8 +8,9 @@ import java.util.Map;
  */
 public class EntityMeta {
     Class<?> entityClass;
-    String prefix;
-    String index;
+    String name;
+    String keyName;
+    String indexName;
     FieldMeta idField;
     List<FieldMeta> fields;
     Map<String, FieldMeta> fieldMetaMap;
@@ -22,20 +23,28 @@ public class EntityMeta {
         this.entityClass = entityClass;
     }
 
-    public String getPrefix() {
-        return prefix;
+    public String getName() {
+        return name;
     }
 
-    public void setPrefix(String prefix) {
-        this.prefix = prefix;
+    public void setName(String name) {
+        this.name = name;
     }
 
-    public String getIndex() {
-        return index;
+    public String getKeyName() {
+        return keyName;
     }
 
-    public void setIndex(String index) {
-        this.index = index;
+    public void setKeyName(String keyName) {
+        this.keyName = keyName;
+    }
+
+    public String getIndexName() {
+        return indexName;
+    }
+
+    public void setIndexName(String indexName) {
+        this.indexName = indexName;
     }
 
     public FieldMeta getIdField() {

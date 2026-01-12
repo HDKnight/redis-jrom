@@ -1,6 +1,8 @@
 package com.dongzili.redis.framework;
 
+import com.dongzili.redis.framework.config.JormProperties;
 import com.dongzili.redis.utils.IndexStructureCache;
+import com.dongzili.redis.utils.PackageAnnotationScanner;
 import com.dongzili.redis.utils.StrUtils;
 import com.google.gson.Gson;
 import org.slf4j.Logger;
@@ -13,11 +15,13 @@ import redis.clients.jedis.search.schemafields.SchemaField;
 import redis.clients.jedis.search.schemafields.TagField;
 import redis.clients.jedis.search.schemafields.TextField;
 
+import javax.annotation.PostConstruct;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+
 
 public class RedisJsonTemplate {
     
@@ -25,34 +29,71 @@ public class RedisJsonTemplate {
     private final JedisPooled client;
     private final Map<Class<?>, EntityMeta> metaCache = new ConcurrentHashMap<>();
     private final Gson gson = new Gson();
-    private final IndexStructureCache structureCache;
+//    private final IndexStructureCache structureCache;
     private boolean autoCreateIndex = true; // 自动创建索引开关
+    private final JormProperties jormProperties;
+    private boolean initCompleted = false; // 防止重复初始化
 
     public RedisJsonTemplate(JedisPooled client) {
         this.client = client;
-        this.structureCache = new IndexStructureCache();
-    }
-    public RedisJsonTemplate(JedisPooled client, String cachePath) {
-        this.client = client;
-        this.structureCache = new IndexStructureCache(cachePath);
-    }
+        this.jormProperties = new JormProperties();
+        IndexStructureCache.init();
+//        autoCreateIndex();
 
-    public RedisJsonTemplate(JedisPooled client, boolean autoCreateIndex) {
+    }
+//    public RedisJsonTemplate(JedisPooled client,String cachePath) {
+//        this.client = client;
+//        this.jormProperties = new JormProperties();
+//        autoCreateIndex();
+//        this.structureCache = new IndexStructureCache(cachePath);
+//    }
+
+    public RedisJsonTemplate(JedisPooled client, JormProperties jormProperties) {
         this.client = client;
-        this.structureCache = new IndexStructureCache();
-        this.autoCreateIndex = autoCreateIndex;
+        this.jormProperties = jormProperties;
+        this.autoCreateIndex = jormProperties.getAutoCreateIndex();
+        IndexStructureCache.init();
+//        autoCreateIndex();
     }
     public void setAutoCreateIndex(boolean autoCreateIndex) {
         this.autoCreateIndex = autoCreateIndex;
     }
+
+    public void init() {
+        if (initCompleted) {
+            return;
+        }
+        try {
+            autoCreateIndex(); // 此时连接池已完全就绪
+            initCompleted = true;
+            log.info("RedisJsonTemplate初始化完成，自动创建索引：{}", autoCreateIndex);
+        } catch (Exception e) {
+            log.error("RedisJsonTemplate初始化索引失败", e);
+            throw new RuntimeException("索引初始化失败：" + e.getMessage(), e);
+        }
+    }
+
+    private void autoCreateIndex() {
+        if (autoCreateIndex) {
+            Set<Class<?>> set = PackageAnnotationScanner.scanRedisEntity(jormProperties.getPackagesToScan(), RedisEntity.class);
+            for (Class<?> clazz : set) {
+                EntityMeta meta = getEntityMeta(clazz);
+                ensureIndexExists(meta);
+            }
+        }
+    }
     
     // 保存或更新
-    public <T> boolean save(T entity) {
+    public <T> T save(T entity) {
         EntityMeta meta = getEntityMeta(entity.getClass());
 
         try {
             String id = getIdValue(entity);
-            String key = meta.getPrefix() + id;
+            if (id == null || id.trim().isEmpty()) {
+                id = UUID.randomUUID().toString();
+                setId(entity, id);
+            }
+            String key = String.join(":", meta.getKeyName(), id);
             client.jsonSet(key, Path2.ROOT_PATH, gson.toJson(entity));
 
             // 自动创建索引（如果需要）
@@ -60,10 +101,10 @@ public class RedisJsonTemplate {
                 ensureIndexExists(meta);
             }
             
-            return true;
+            return entity;
         } catch (Exception e) {
             log.error("保存实体失败", e);
-            return false;
+            throw new RuntimeException("保存实体失败：" + e.getMessage(), e);
         }
     }
     
@@ -72,9 +113,25 @@ public class RedisJsonTemplate {
         if (entityList == null || entityList.isEmpty()) {
             return true;
         }
-        
+        Class<?> entityClass = entityList.iterator().next().getClass();
+        EntityMeta meta = getEntityMeta(entityClass);
         for (T entity : entityList) {
-            if (!save(entity)) {
+            try {
+                String id = getIdValue(entity);
+                if (id == null || id.trim().isEmpty()) {
+                    id = UUID.randomUUID().toString();
+                    setId(entity, id);
+                }
+                String key = String.join(":", meta.getKeyName(), id);
+                client.jsonSet(key, Path2.ROOT_PATH, gson.toJson(entity));
+
+                // 自动创建索引（如果需要）
+                if (autoCreateIndex) {
+                    ensureIndexExists(meta);
+                }
+            } catch (Exception e) {
+                log.error("保存实体失败", e);
+//                throw new RuntimeException("保存实体失败：" + e.getMessage(), e);
                 return false;
             }
         }
@@ -84,7 +141,7 @@ public class RedisJsonTemplate {
     // 根据ID删除
     public <T> boolean deleteById(Class<T> entityClass, Object id) {
         EntityMeta meta = getEntityMeta(entityClass);
-        String key = meta.getPrefix() + id;
+        String key = String.join(":", meta.getKeyName(), (CharSequence) id);
         return client.del(key) > 0;
     }
     
@@ -105,7 +162,7 @@ public class RedisJsonTemplate {
 //    }
     public <T> T selectById(Class<T> entityClass, Object id) {
         EntityMeta meta = getEntityMeta(entityClass);
-        String key = meta.getPrefix() + id;
+        String key = String.join(":", meta.getKeyName(), (CharSequence) id);
         try {
             Object json = client.jsonGet(key);
             if (json == null) {
@@ -156,16 +213,16 @@ public class RedisJsonTemplate {
                 query.setSortBy(wrapper.getSortField(), wrapper.isSortAsc());
             }
             
-            log.debug("执行搜索查询: index={}, query={}", meta.getIndex(), queryString);
+            log.debug("执行搜索查询: index={}, query={}", meta.getIndexName(), queryString);
             
-            SearchResult result = client.ftSearch(meta.getIndex(), query);
+            SearchResult result = client.ftSearch(meta.getIndexName(), query);
             
             List<T> list = new ArrayList<>();
             for (Document doc : result.getDocuments()) {
                 try {
                     String id = doc.getId();
-                    if (id != null && id.startsWith(meta.getPrefix())) {
-                        id = id.substring(meta.getPrefix().length());
+                    if (id != null && id.startsWith(meta.getKeyName())) {
+                        id = id.substring(meta.getKeyName().length()+1);
                     }
                     // 通过ID重新获取完整对象
                     T entity = selectById(wrapper.getEntityClass(), id);
@@ -293,7 +350,7 @@ public class RedisJsonTemplate {
             Query query = new Query(queryString);
             query.limit(0, 0); // 只返回总数，不返回文档
             
-            SearchResult result = client.ftSearch(meta.getIndex(), query);
+            SearchResult result = client.ftSearch(meta.getIndexName(), query);
             return result.getTotalResults();
         } catch (Exception e) {
             log.error("获取总数失败", e);
@@ -302,7 +359,7 @@ public class RedisJsonTemplate {
     }
     
     // 更新操作
-    public <T> boolean updateById(T entity) {
+    public <T> T updateById(T entity) {
         return save(entity);
     }
     
@@ -325,22 +382,20 @@ public class RedisJsonTemplate {
     private <T> EntityMeta getEntityMeta(Class<T> entityClass) {
         return metaCache.computeIfAbsent(entityClass, clazz -> {
             RedisEntity entityAnn = clazz.getAnnotation(RedisEntity.class);
-            String prefix = "json:";
-            String index = clazz.getSimpleName().toLowerCase() + "-idx";
-            
-            if (entityAnn != null) {
-                if (StrUtils.isNotBlank(entityAnn.value())) {
-                    prefix = "jorm:"+entityAnn.value()+":";
-                }
-                if (StrUtils.isNotBlank(entityAnn.value())) {
-                    index = "jorm:"+entityAnn.value()+"-idx";
-                }
+            String prefix = StrUtils.getFirstNotBlank(jormProperties.getIndexPrefix(), "jorm");
+            String suffix = StrUtils.getFirstNotBlank(jormProperties.getIndexSuffix(), "idx");
+            String name = clazz.getSimpleName().toLowerCase();
+            String keyName = String.join(":", Arrays.asList(prefix, name));
+            String indexName = keyName + "-" + suffix;
+            if (entityAnn != null && StrUtils.isNotBlank(entityAnn.value())) {
+                name = entityAnn.value();
+                keyName = String.join(":", Arrays.asList(prefix, name));
             }
-            
             EntityMeta meta = new EntityMeta();
             meta.setEntityClass(clazz);
-            meta.setPrefix(prefix.endsWith(":") ? prefix : prefix + ":");
-            meta.setIndex(index);
+            meta.setName(name);
+            meta.setKeyName(keyName);
+            meta.setIndexName(indexName);
             meta.setFieldMetaMap(new HashMap<>());
             
             // 收集字段信息
@@ -371,25 +426,41 @@ public class RedisJsonTemplate {
                 meta.getFieldMetaMap().put(fieldMeta.getName(), fieldMeta);
             }
             meta.setFields(fields);
-            
+
             return meta;
         });
     }
-    
+
     private <T> String getIdValue(T entity) throws IllegalAccessException {
+        EntityMeta meta = getEntityMeta(entity.getClass());
+        if (meta.getIdField() == null) {
+//            throw new RuntimeException("实体类必须有一个@RedisId字段");
+            log.error("实体类必须有一个@RedisId字段");
+            return null;
+        }
+
+        Object value = meta.getIdField().getField().get(entity);
+        if (value == null) {
+//            throw new RuntimeException("ID值不能为空");
+            return null;
+        }
+
+        return value.toString();
+    }
+
+    private <T> void setId(T entity, String id) {
         EntityMeta meta = getEntityMeta(entity.getClass());
         if (meta.getIdField() == null) {
             throw new RuntimeException("实体类必须有一个@RedisId字段");
         }
-        
-        Object value = meta.getIdField().getField().get(entity);
-        if (value == null) {
-            throw new RuntimeException("ID值不能为空");
+        try {
+            meta.getIdField().getField().set(entity, id);
+        }catch (IllegalAccessException e) {
+            throw new RuntimeException("设置ID值失败", e);
         }
-        
-        return value.toString();
+
     }
-    
+
 //    private void ensureIndexExists(EntityMeta meta) {
 //        try {
 //            // 检查索引是否存在
@@ -449,24 +520,24 @@ public class RedisJsonTemplate {
 //            }
 //        }
 //    }
-    
+
     // 获取索引信息
     public Map<String, Object> getIndexInfo(Class<?> entityClass) {
         EntityMeta meta = getEntityMeta(entityClass);
         try {
-            return client.ftInfo(meta.getIndex());
+            return client.ftInfo(meta.getIndexName());
         } catch (Exception e) {
             log.error("获取索引信息失败", e);
             return null;
         }
     }
-    
+
     // 删除索引
     public void dropIndex(Class<?> entityClass) {
         EntityMeta meta = getEntityMeta(entityClass);
         try {
-            client.ftDropIndex(meta.getIndex());
-            log.info("删除索引: {}", meta.getIndex());
+            client.ftDropIndex(meta.getIndexName());
+            log.info("删除索引: {}", meta.getIndexName());
         } catch (Exception e) {
             log.warn("删除索引失败: {}", e.getMessage());
         }
@@ -521,37 +592,37 @@ public class RedisJsonTemplate {
         }
     }
 
-    // 确保索引存在（有变化时重建）
+    /** 确保索引存在（有变化时重建）*/
     private boolean ensureIndexExists(EntityMeta meta) {
         try {
             // 检查索引是否存在
             boolean indexExists = false;
             try {
-                client.ftInfo(meta.getIndex());
+                client.ftInfo(meta.getIndexName());
                 indexExists = true;
-                log.debug("索引已存在: {}", meta.getIndex());
+                log.debug("索引已存在: {}", meta.getIndexName());
             } catch (Exception e) {
-                log.debug("索引不存在: {}", meta.getIndex());
+                log.debug("索引不存在: {}", meta.getIndexName());
             }
 
             // 检查结构是否变化
-            boolean structureChanged = structureCache.isStructureChanged(meta);
+            boolean structureChanged = IndexStructureCache.isStructureChanged(meta);
 
             if (indexExists) {
                 if (structureChanged) {
                     // 结构变化，重建索引
-                    log.info("检测到结构变化，重建索引: {}", meta.getIndex());
-                    client.ftDropIndex(meta.getIndex());
+                    log.info("检测到结构变化，重建索引: {}", meta.getIndexName());
+                    client.ftDropIndex(meta.getIndexName());
                     createIndex(meta);
-                    structureCache.cacheStructure(meta);
+                    IndexStructureCache.cacheStructure(meta);
                     return true;
                 }
                 return false; // 索引已存在且无变化
             } else {
                 // 索引不存在，创建新索引
-                log.info("创建新索引: {}", meta.getIndex());
+                log.info("创建新索引: {}", meta.getIndexName());
                 createIndex(meta);
-                structureCache.cacheStructure(meta);
+                IndexStructureCache.cacheStructure(meta);
                 return true;
             }
         } catch (Exception e) {
@@ -592,12 +663,12 @@ public class RedisJsonTemplate {
         if (!schemaFields.isEmpty()) {
             FTCreateParams params = FTCreateParams.createParams()
                     .on(IndexDataType.JSON)
-                    .prefix(meta.getPrefix());
+                    .prefix(meta.getKeyName());
 
-            client.ftCreate(meta.getIndex(), params,
+            client.ftCreate(meta.getIndexName(), params,
                     schemaFields.toArray(new SchemaField[0]));
             List<String> fields = schemaFields.stream().map(SchemaField::getName).collect(Collectors.toList());
-            log.info("创建索引成功: {}, 可搜索字段数: {}, {}", meta.getIndex(), searchableCount, fields);
+            log.info("创建索引成功: {}, 可搜索字段数: {}, {}", meta.getIndexName(), searchableCount, fields);
         } else {
             log.warn("没有可搜索的字段，跳过索引创建");
         }
@@ -614,8 +685,8 @@ public class RedisJsonTemplate {
             // 创建新索引
             createIndex(meta);
             // 更新缓存
-            structureCache.cacheStructure(meta);
-            log.info("手动重建索引完成: {}", meta.getIndex());
+            IndexStructureCache.cacheStructure(meta);
+            log.info("手动重建索引完成: {}", meta.getIndexName());
         } catch (Exception e) {
             log.error("手动重建索引失败", e);
         }
@@ -630,8 +701,8 @@ public class RedisJsonTemplate {
             try {
                 dropIndex(meta.getEntityClass());
                 createIndex(meta);
-                structureCache.cacheStructure(meta);
-                log.info("重建索引完成: {}", meta.getIndex());
+                IndexStructureCache.cacheStructure(meta);
+                log.info("重建索引完成: {}", meta.getIndexName());
             } catch (Exception e) {
                 log.error("重建索引失败: {}", meta.getEntityClass().getName(), e);
             }
@@ -643,14 +714,14 @@ public class RedisJsonTemplate {
      * 清除指定实体类的结构缓存
      */
     public void clearStructureCache(Class<?> entityClass) {
-        structureCache.clearCache(entityClass);
+        IndexStructureCache.clearCache(entityClass);
     }
 
     /**
      * 清除所有结构缓存
      */
     public void clearAllStructureCache() {
-        structureCache.clearAllCache();
+        IndexStructureCache.clearAllCache();
     }
     
     
