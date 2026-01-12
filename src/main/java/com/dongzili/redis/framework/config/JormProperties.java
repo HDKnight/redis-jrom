@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * JORM配置属性类，绑定配置文件中jorm前缀的配置
  */
-@ConfigurationProperties(prefix = "jorm")
+@ConfigurationProperties(prefix = "redis-jorm")
 public class JormProperties {
     /** 是否启用redis-jrom */
     private boolean enable = true;

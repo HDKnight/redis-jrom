@@ -49,7 +49,17 @@ redis-jrom
 
 ## 快速开始
 
-### 1. 添加依赖
+### 1. 安装
+>克隆项目并使用maven命令安装
+``` bash
+git clone https://gitee.com/cocoknight/redis-jrom.git
+```
+
+```
+mvn clean install
+```
+
+### 2. 添加依赖
 
 ```xml
 <dependency>
@@ -59,7 +69,7 @@ redis-jrom
 </dependency>
 ```
 
-### 2. 定义实体类
+### 3. 定义实体类
 
 ```java
 import com.dongzili.redis.framework.RedisEntity;
@@ -83,7 +93,7 @@ public class User {
 }
 ```
 
-### 3. 初始化 RedisJsonTemplate
+### 4. 初始化 RedisJsonTemplate
 
 ```java
 // 创建 Redis 客户端
@@ -96,7 +106,7 @@ RedisJsonTemplate template = new RedisJsonTemplate(client);
 template.initAllIndexes();
 ```
 
-### 4. 基础操作
+### 5. 基础操作
 
 ```java
 // 保存单个对象
@@ -121,7 +131,7 @@ template.updateById(user);
 template.deleteById(User.class, 1L);
 ```
 
-### 5. 查询操作
+### 6. 查询操作
 
 ```java
 // 条件查询

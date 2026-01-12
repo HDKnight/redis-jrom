@@ -21,7 +21,7 @@ import java.lang.reflect.Field;
  * Redis JORM自动配置类，负责初始化核心Bean
  */
 @Configuration
-@ConditionalOnProperty(prefix = "jorm", name = "enable", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "redis-jorm", name = "enable", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(JormProperties.class) // 启用配置属性
 public class JormAutoConfiguration  {
     private static final Logger log = LoggerFactory.getLogger(JormAutoConfiguration .class);
