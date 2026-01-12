@@ -206,6 +206,247 @@ jorm:
 
 配置完成后，`RedisJsonTemplate` 将自动注入到 Spring 容器中，可直接通过 `@Autowired` 注入使用。
 
+## demo
+``` java 
+import com.dongzili.redis.framework.RedisJsonTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+
+import javax.annotation.Resource;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.List;
+
+public class BaseController<T> {
+
+    private final Class<T> tClass;
+
+    // unchecked
+    public BaseController(){
+        this.tClass = resolveEntityClass();
+    }
+
+    private Class<T> resolveEntityClass() {
+        Type superClass = getClass().getGenericSuperclass();
+        if (superClass instanceof ParameterizedType) {
+            ParameterizedType parameterizedType = (ParameterizedType) superClass;
+            Type[] actualTypeArguments = parameterizedType.getActualTypeArguments();
+            return (Class<T>) actualTypeArguments[0];
+        }
+        throw new IllegalArgumentException("Class is not parameterized with generic types");
+    }
+
+    @Resource
+    RedisJsonTemplate redisJsonTemplate;
+
+
+    @PostMapping("/save")
+    public T save(@RequestBody T entity){
+        return redisJsonTemplate.save(entity);
+    }
+
+    @PostMapping("/saveBatch")
+    public Boolean saveBatch(@RequestBody List<T> entities){
+        return redisJsonTemplate.saveBatch(entities);
+    }
+
+
+    @PostMapping("/update")
+    public T update(@RequestBody T entity){
+        return redisJsonTemplate.updateById(entity);
+    }
+
+    @GetMapping("/delete")
+    public boolean delete(@RequestParam("id") Object id){
+        return redisJsonTemplate.deleteById(tClass, id);
+    }
+
+    @GetMapping("/get")
+    public T get(@RequestParam("id") Object id){
+        return redisJsonTemplate.selectById(tClass, id);
+    }
+}
+
+import com.dongzili.redis.framework.Page;
+import com.dzli.jormdemo.custom.domain.Student;
+import com.dzli.jormdemo.custom.domain.vo.ReqPage;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/test")
+public class TestController extends BaseController<Student>{
+
+    @PostMapping("/page")
+    public Page<Student> page(@RequestBody ReqPage page){
+        return this.redisJsonTemplate.selectPage(
+                Student.class,
+                page.getPageNum(),
+                page.getPageSize(),
+                wrapper -> {
+                    // 可以添加排序条件
+                    wrapper.orderByDesc(Student::getAge);
+                }
+        );
+    }
+
+    @PostMapping("/list")
+    public List<Student> list(){
+        return this.redisJsonTemplate.selectList(Student.class,
+                wrapper -> wrapper.orderByDesc(Student::getAge));
+    }
+}
+
+
+```
+
+## 更多操作
+
+``` java
+
+import com.dongzili.redis.framework.Page;
+import com.dongzili.redis.framework.RedisJsonTemplate;
+import com.dzli.jormdemo.custom.domain.Student;
+import com.google.gson.Gson;
+import redis.clients.jedis.JedisPooled;
+
+import java.util.Arrays;
+import java.util.List;
+
+public class TestExample2 {
+
+    private static final Gson gson = new Gson();
+    
+    public static void main(String[] args) {
+        // redis8版本
+        try (JedisPooled client = new JedisPooled("localhost", 6389)) {
+            RedisJsonTemplate template = new RedisJsonTemplate(client);
+            
+            System.out.println("=== 清理环境 ===");
+            try {
+                template.dropIndex(Student.class);
+                System.out.println("删除旧索引成功");
+            } catch (Exception e) {
+                System.out.println("删除索引失败或不存在: " + e.getMessage());
+            }
+            
+            // 删除测试数据
+            for (int i = 1; i <= 4; i++) {
+                client.del("student:100" + i);
+            }
+            
+            System.out.println("\n=== 1. 保存单个实体 ===");
+            Student student1 = new Student("1001", "Maya", "Jayavant", 20, "CS");
+            student1 = template.save(student1);
+            System.out.println("保存成功: " + gson.toJson(student1));
+            
+            // 验证保存
+            Student check = template.selectById(Student.class, "1001");
+            System.out.println("根据ID查询: " + gson.toJson(check));
+            
+            System.out.println("\n=== 2. 批量保存 ===");
+            List<Student> students = Arrays.asList(
+                new Student("1002", "Oliwia", "Jagoda", 21, "Math"),
+                new Student("1003", "John", "Smith", 22, "CS"),
+                new Student("1004", "Alice", "Johnson", 19, "Physics")
+            );
+            template.saveBatch(students);
+            System.out.println("批量保存成功");
+            
+            // 等待索引创建
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                e.printStackTrace();
+            }
+            
+            // 查看索引信息
+            System.out.println("\n=== 索引信息 ===");
+            System.out.println(gson.toJson(template.getIndexInfo(Student.class)));
+            
+            System.out.println("\n=== 3. 简单查询所有 ===");
+            List<Student> allStudents = template.selectList(Student.class, wrapper -> {
+                // 不添加条件，查询所有
+            });
+            System.out.println("所有学生数量: " + allStudents.size());
+            allStudents.forEach(s -> System.out.println("  " + gson.toJson(s)));
+            
+            System.out.println("\n=== 4. TEXT字段等值查询 ===");
+            List<Student> csStudents = template.selectList(Student.class, wrapper -> {
+                wrapper.eq(Student::getDepartment, "CS");
+            });
+            System.out.println("department=CS的学生数量: " + csStudents.size());
+            csStudents.forEach(s -> System.out.println("  " + gson.toJson(s)));
+            
+            System.out.println("\n=== 5. NUMERIC字段查询 ===");
+            List<Student> ageStudents = template.selectList(Student.class, wrapper -> {
+                wrapper.gt(Student::getAge, 19);
+            });
+            System.out.println("age>19的学生数量: " + ageStudents.size());
+            ageStudents.forEach(s -> System.out.println("  " + gson.toJson(s)));
+            
+            System.out.println("\n=== 6. TEXT字段模糊查询 ===");
+            List<Student> searchResult = template.searchLike(
+                Student.class, 
+                Student::getFirstName, 
+                "Jo"
+            );
+            System.out.println("firstName包含'Jo'的学生: " + searchResult.size());
+            searchResult.forEach(s -> System.out.println("  " + gson.toJson(s)));
+            
+            System.out.println("\n=== 7. 多条件查询 ===");
+            List<Student> multiCondition = template.selectList(Student.class, wrapper -> {
+                wrapper.eq(Student::getDepartment, "CS")
+                       .gt(Student::getAge, 19);
+            });
+            System.out.println("CS系且age>19的学生: " + multiCondition.size());
+            multiCondition.forEach(s -> System.out.println("  " + gson.toJson(s)));
+            
+            System.out.println("\n=== 8. 分页查询 ===");
+            Page<Student> page = template.selectPage(
+                Student.class, 
+                1,
+                10,
+                wrapper -> {
+                    // 可以添加排序条件
+                    wrapper.orderByDesc(Student::getAge);
+                }
+            );
+            System.out.println("分页查询 - 总数: " + page.getTotal());
+            System.out.println("当前页记录: ");
+            page.getRecords().forEach(s -> System.out.println("  " + gson.toJson(s)));
+            
+            System.out.println("\n=== 9. 更新操作 ===");
+            student1.setAge(21);
+            template.updateById(student1);
+            System.out.println("更新后的年龄: " + template.selectById(Student.class, "1001").getAge());
+            
+            System.out.println("\n=== 10. 存在性判断 ===");
+            boolean exists = template.exists(
+                Student.class, 
+                Student::getLastName, 
+                "Smith"
+            );
+            System.out.println("是否存在lastName=Smith: " + exists);
+            
+            System.out.println("\n=== 11. 删除操作 ===");
+            template.deleteById(Student.class, "1004");
+            Student deleted = template.selectById(Student.class, "1004");
+            System.out.println("删除后查询1004: " + (deleted == null ? "null" : gson.toJson(deleted)));
+            
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+}
+```
+
 ## License
 
 本项目基于 MIT 许可证开源。
