@@ -67,6 +67,16 @@ mvn clean install
     <artifactId>redis-jrom</artifactId>
     <version>1.0.0</version>
 </dependency>
+
+<dependencyManagement>
+<dependencies>
+    <dependency>
+        <groupId>redis.clients</groupId>
+        <artifactId>jedis</artifactId>
+        <version>6.0.0</version>
+    </dependency>
+</dependencies>
+</dependencyManagement>
 ```
 
 ### 3. 定义实体类
