@@ -36,10 +36,14 @@ redis-jrom
 │   ├── RedisEntity.java            # 实体注解
 │   ├── RedisField.java             # 字段注解
 │   ├── RedisId.java                # ID字段注解
-│   └── RedisJsonTemplate.java      # 核心操作模板类
+│   ├── RedisJsonTemplate.java      # 核心操作模板类
+│   └── config/
+│       ├── JormAutoConfiguration.java # Spring自动配置类
+│       └── JormProperties.java     # 配置属性类
 └── src/main/java/com/dongzili/redis/utils/
     ├── IndexStructureCache.java     # 索引结构缓存
     ├── LocalDateTimeTimestampTypeAdapter.java # LocalDateTime 类型适配器
+    ├── PackageAnnotationScanner.java # 注解扫描器
     └── StrUtils.java                # 字符串工具类
 ```
 
@@ -177,6 +181,30 @@ template.dropIndex(User.class);
 // 清除缓存
 template.clearStructureCache(User.class);
 ```
+
+## Spring Boot 集成
+
+### 配置 application.yml
+
+```yaml
+jorm:
+  enable: true
+  auto-create-index: true
+  index-prefix: "jorm:"
+  index-suffix: ":idx"
+  packages-to-scan:
+    - "com.example.entity"
+  redis:
+    host: localhost
+    port: 6379
+    database: 0
+    timeout: 5000
+    max-total: 20
+    max-idle: 10
+    min-idle: 5
+```
+
+配置完成后，`RedisJsonTemplate` 将自动注入到 Spring 容器中，可直接通过 `@Autowired` 注入使用。
 
 ## License
 
